@@ -1,5 +1,7 @@
 # Guessing early without retraining: a fitted lookahead for SSD-offloaded KV on a Mac
 
+**Shivam Panjolia** · December 2026 · research notes, not peer-reviewed
+
 Research notes from rebuilding the ideas of MiniMax's [MFlashKV](https://github.com/MiniMax-AI/MFlashKV) on an
 Apple M4 MacBook (16 GB) with MLX: the KV cache lives on the internal SSD as 4 KiB FP8 pages, and each layer's
 blocks are guessed a few layers early so the SSD read finishes in time.
@@ -7,6 +9,8 @@ blocks are guessed a few layers early so the SSD read finishes in time.
 MFlashKV retrains its model so that the early guess is good. This work fits a small per-layer correction from
 the document itself while it is being read (ridge regression, rank 128, ~40 MB, ~16 s for 16k tokens) — no
 training, no extra data.
+
+**Contribution.** A training-free, per-document correction for early KV-block selection. While the model reads the document, fit one small ridge map per layer, from the hidden state d layers earlier to the part of the query the early guess misses, and add it to every early guess while decoding. On Llama-3.2-3B this lets the model choose its KV blocks 4 layers ahead with about the accuracy of the plain guess 2 layers ahead (0.55 vs 0.53) and of the real query's own top-32 (0.60 vs 0.63 on the confirmation set), so the SSD gets twice the time per read — without retraining the model, which is how MFlashKV solves the same problem.
 
 **Main result (Llama-3.2-3B, 16k tokens, 4-of-24 hidden-code retrieval, top-32 blocks):**
 - Guessing 2 layers ahead (MFlashKV's distance): the correction improves the guess (60% of the gap to the
@@ -34,3 +38,17 @@ training, no extra data.
 - [`FINDINGS.md`](FINDINGS.md) — every table, test and caveat
 
 The engine code and raw results are not published. Draft notes, not peer-reviewed.
+
+## How to cite
+
+```bibtex
+@misc{panjolia2026fittedlookahead,
+  author       = {Shivam Panjolia},
+  title        = {Guessing Early Without Retraining: A Per-Prompt Fitted Lookahead
+                  for SSD-Offloaded KV Cache on a Mac},
+  year         = {2026},
+  month        = dec,
+  howpublished = {\url{https://github.com/LusmicSam/mflashkv-mac-findings}},
+  note         = {Research notes}
+}
+```

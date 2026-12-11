@@ -1,6 +1,6 @@
 # Findings: a per-prompt fitted lookahead for SSD-offloaded KV (MFlashKV-style) on a Mac
 
-Draft research notes, 10–11 December 2026. Not peer-reviewed. This repo holds the write-up only; the code and
+**Shivam Panjolia** · 10–11 December 2026 · draft research notes, not peer-reviewed. This repo holds the write-up only; the code and
 raw results are not published. A plain-language version with charts is in [`index.html`](index.html).
 
 ## Setup
@@ -12,7 +12,9 @@ raw results are not published. A plain-language version with charts is in [`inde
   into GPU-visible memory, a RAM pool of hot pages, top-k block selection over per-block mean keys, and
   layer-l blocks guessed d layers early so the SSD read overlaps compute.
 
-## Candidate finding: per-prompt fitted lookahead (no training)
+## Main finding: per-prompt fitted lookahead (no training)
+
+**Contribution.** A training-free, per-document correction for early KV-block selection. While the model reads the document, fit one small ridge map per layer, from the hidden state d layers earlier to the part of the query the early guess misses, and add it to every early guess while decoding. On Llama-3.2-3B this lets the model choose its KV blocks 4 layers ahead with about the accuracy of the plain guess 2 layers ahead (0.55 vs 0.53) and of the real query's own top-32 (0.60 vs 0.63 on the confirmation set), so the SSD gets twice the time per read — without retraining the model, which is how MFlashKV solves the same problem.
 MFlashKV trains its model so that layer l's KV blocks can be chosen 2 layers early (time to read them
 from the SSD). Without training, its paper reports a median of 16–18% of blocks missed, and RULER-32K
 multi-key accuracy 81.8% -> 70.2%.
@@ -205,3 +207,17 @@ reader was slower than Python. Measured while other jobs ran.
   8 x 128 pages 0.5 ms.
 - Decoding has a floor of ~21-29 ms per word on this Mac (the model's own weight maths), so a 50x speed-up
   can't come from decoding. The large factor is for documents already read (section 1).
+
+## How to cite
+
+```bibtex
+@misc{panjolia2026fittedlookahead,
+  author       = {Shivam Panjolia},
+  title        = {Guessing Early Without Retraining: A Per-Prompt Fitted Lookahead
+                  for SSD-Offloaded KV Cache on a Mac},
+  year         = {2026},
+  month        = dec,
+  howpublished = {\url{https://github.com/LusmicSam/mflashkv-mac-findings}},
+  note         = {Research notes}
+}
+```

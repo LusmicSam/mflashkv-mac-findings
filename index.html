@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MFlashKV on a Mac — what it is, what we built, what we found</title>
+<title>MFlashKV on a Mac — what it is, what we built, what we found · Shivam Panjolia</title>
 <style>
 :root {
   color-scheme: light;
@@ -103,7 +103,7 @@ ol.steps li { margin-bottom: 6px; }
 <main>
 
 <h1>MFlashKV on a Mac — what it is, what we built, what we found</h1>
-<p class="sub">Notes from a two-day experiment on a MacBook (M4, 16 GB), 10–11 December 2026 ·
+<p class="sub"><strong style="color:var(--ink)">Shivam Panjolia</strong> · Notes from a two-day experiment on a MacBook (M4, 16 GB), 10–11 December 2026 ·
 model: Llama-3.2-3B-Instruct (4-bit) · draft research notes, not peer-reviewed ·
 code and raw results are not published; full tables in <a href="FINDINGS.md" style="color:inherit">FINDINGS.md</a></p>
 
@@ -423,6 +423,17 @@ We have not yet measured whether guessing 4 ahead actually makes the Mac faster 
 check that the file isn't secretly cached in RAM; a RAM pool of hot pages; the decode modes above; a zero-copy pool
 where SSD reads land straight in GPU-visible memory; save/reopen of a read document; and the experiments in section 5.
 Tests check that the SSD engine with all blocks gives the same output as plain mlx-lm.</p>
+
+<h2>How to cite</h2>
+<pre style="font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;overflow-x:auto">@misc{panjolia2026fittedlookahead,
+  author       = {Shivam Panjolia},
+  title        = {Guessing Early Without Retraining: A Per-Prompt Fitted Lookahead
+                  for SSD-Offloaded KV Cache on a Mac},
+  year         = {2026},
+  month        = dec,
+  howpublished = {\url{https://github.com/LusmicSam/mflashkv-mac-findings}},
+  note         = {Research notes}
+}</pre>
 
 <h2>Glossary</h2>
 <table>
