@@ -124,12 +124,84 @@ overlap 0.56). One model family, one context length, one task, top-32 — not ye
 - Cross-layer query guesses: InfiniGen (OSDI'24), ScoutAttention, EarlySelectKV, Janus (2609.36938);
   offline ridge maps between layers: RidgeFill (2611.09709). No online per-prompt fit found.
 
-## Systems side (the Mac rebuild)
-- Llama-3.2-3B, 3 hidden codes per document: 7k tokens — plain 29 ms/token 3.1 GB vs SSD engine 61 ms/token
-  ~2.5 GB; 32k — 60 vs 71 ms/token, 6.0 vs ~2.6 GB; 100k — plain needs ~14.3 GB (does not fit), SSD engine
-  105 ms/token, ~2.9 GB decode, 3.5 GB peak, 3/3 codes. Where plain fits, plain is faster.
-- Deferred mode (real query, one GPU graph per token, misses masked for one step): SSD reads land directly in
-  GPU-visible memory; equals dense when top-k covers all blocks (test).
-- Save and reopen a prefilled document: 0.46 s vs 24.3 s to prefill again; layer-major prefill reads 0 B back
-  from the SSD, 18.7 s vs 24.3 s; holding a block selection for 16 tokens got a code wrong. These were measured
-  once at 6,894 tokens with other jobs sharing the GPU.
+## Other experiments: making it faster
+
+All on Llama-3.2-3B. The "v2" numbers come from one run on a 6,894-token document with other GPU jobs
+running at the same time, so timings are rough; accuracy and byte counts are exact.
+
+### 1. Reopening a document already read: 52x faster to the first new word
+Prefill leaves two things behind: the KV pages, already in a file on the SSD, and a small in-RAM state
+(index keys, page scales, the first and most recent tokens' KV, the last prompt token's queries and logits).
+Saving that state next to the KV file (a 58 MB sidecar, written in 0.13 s) lets the engine reopen the
+document instead of reading it again.
+
+| returning to a 6,894-token document | seconds |
+|---|---|
+| read it again (chunk-by-chunk prefill) | 24.3 |
+| read it again (layer-by-layer prefill, section 2) | 18.7 |
+| **reopen: 0.14 s + 0.32 s to the first new word** | **0.46 (52.5x faster)** |
+
+- After reopening, decoding produced exactly the same tokens as before closing.
+- That test decoded with the "refresh every 16 tokens" setting from section 3, which finds 2 of 3 codes both
+  before closing and after reopening; the reopen itself changes nothing.
+- Measured in the same process with the model already loaded; reopening from a fresh process (which adds
+  loading the model) was not measured. Sidecar at 100k tokens: ~358 MB by formula, not measured.
+
+### 2. Reading the document layer by layer: no SSD reads during prefill
+The original prefill goes chunk by chunk through all layers, so every chunk reads every layer's earlier KV
+back from the SSD: 6.6 GB of reads at 32k tokens and 70.5 GB at 100k. Flipping the loops (all chunks through
+layer 0, then layer 1, ...) keeps only one layer's KV in RAM at a time and never reads the SSD.
+
+| 6,894 tokens | time | SSD read | SSD written | peak memory |
+|---|---|---|---|---|
+| chunk by chunk | 24.3 s | 0.25 GB | 0.39 GB | 2.44 GB |
+| layer by layer | 18.7 s | 0 | 0.39 GB | 2.27 GB |
+
+- Its output matches plain mlx-lm at least as well (logits cosine 1.000000 vs 0.999543 at 3k tokens),
+  because earlier KV stays in fp16 instead of going through FP8 on the SSD.
+- At 32k and 100k the removed reads (6.6 GB / 70.5 GB) are removed by construction; not timed there.
+
+### 3. Reusing block choices across words: faster, but it loses codes
+Instead of choosing the top blocks for every word, keep the chosen blocks ready in memory and re-choose only
+every N words, or when the choice has drifted. Same 6,894-token document, 3 hidden codes:
+
+| decoding mode | ms per word (median) | codes found | SSD MB per word |
+|---|---|---|---|
+| deferred (re-choose every word, skip blocks not yet loaded) | 108 | 3/3 | 12.7 |
+| re-choose every 16 words | 42 | **2/3** (blue=7389, should be 7890) | 6.7 |
+| re-choose every 4 words | 39 | **2/3** | 5.8 |
+| re-choose every 2 words | 84 | 3/3 | 11.5 |
+| re-choose when the choice drifts (threshold 0.5) | 36 | **2/3** | 1.8 |
+| re-choose when the choice drifts (threshold 0.6) | 61-91 | 3/3 | 12.1 |
+
+- The blocks a word needs change a lot from one word to the next (about 60% overlap), so holding a choice
+  for even 4 words lost a code. The settings that kept 3/3 read as much from the SSD as choosing every word.
+- So there is no "fewer SSD bytes per word" win here without losing answers.
+
+### 4. A native page reader
+Reading scattered 4 KiB pages with a small C reader and 32-64 threads: 14,336 pages (58.7 MB) in 68-91 ms vs
+139-234 ms with Python's thread pool (2-2.6x); 4,000 pages in 21-26 ms vs 44-55 ms. With 8 threads the C
+reader was slower than Python. Measured while other jobs ran.
+
+### 5. Long documents: memory vs speed (3 hidden codes per document)
+
+| length | plain mlx-lm | SSD engine (2-ahead guess, 2x fetch) | first read of the document |
+|---|---|---|---|
+| 7k | 29 ms/word, 3.1 GB, 3/3 | 61 ms/word, ~2.5 GB, 3/3 | ~15 s both |
+| 32k | 60 ms/word, 6.0 GB, 3/3 | 71 ms/word, ~2.6 GB, 3/3 | 111 s vs 117 s (6.6 GB read from the SSD) |
+| 100k | does not fit (~14.3 GB needed) | 105 ms/word, ~2.9 GB, 3/3 | 749 s, 3.5 GB peak, 70.5 GB read, 5.7 GB written |
+
+- Where plain mlx-lm fits in memory it is faster; the SSD engine pays off when the KV cache does not fit.
+- At 100k, choosing blocks with the real query and waiting for the SSD ran at 107 ms/word, about the same
+  as the early guess (105), because Python I/O was not fully hidden.
+- Deferred mode (one GPU job per word, blocks not yet loaded are skipped for that word) ran at 70 ms/word vs
+  136 (real query, waiting) and 123 (early guess) in a 4k smoke test. Like FreeKV.
+
+### 6. Small facts about the Mac that mattered
+- Without `F_NOCACHE`, macOS caches the KV file in RAM and "SSD reads" are really memory reads. Even with it,
+  macOS keeps a bounded ~14 MiB (896 pages of 16 KiB) of the file cached after single-page reads.
+- SSD reads can land directly in memory the GPU uses: a numpy view of an MLX array shares its buffer, so
+  `preadv` into it needs no copy. Scattering 2,000 pages into a 512 MB pool took 1.8 ms; a GPU gather of
+  8 x 128 pages 0.5 ms.
+- Decoding has a floor of ~21-29 ms per word on this Mac (the model's own weight maths), so a 50x speed-up
+  can't come from decoding. The large factor is for documents already read (section 1).

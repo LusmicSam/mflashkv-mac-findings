@@ -116,7 +116,7 @@ code and raw results are not published; full tables in <a href="FINDINGS.md" sty
   <div class="tile">
     <div class="label">Reopen a document already read</div>
     <div class="value">0.46 s vs 24.3 s</div>
-    <div class="note">save the model's notes, reopen instead of re-reading (6.9k tokens)</div>
+    <div class="note">52× faster: reopen the saved notes instead of re-reading (6.9k tokens)</div>
   </div>
   <div class="tile">
     <div class="label">New idea: correct the early guess</div>
@@ -219,13 +219,50 @@ was translated:</p>
 when the notes don't fit — at 100k it runs in a quarter of the memory. Reading the 100k document the first time
 took 749 s.</p>
 
-<h3>Faster plumbing (a parallel build in the same project)</h3>
+<h3>Making it faster: the other experiments</h3>
+<p>These were measured once on a 6,894-token document with other jobs sharing the GPU, so the timings are rough;
+the code counts and byte counts are exact.</p>
+
+<div class="card">
+  <p class="chart-title">Seconds before the model can write about a document it has already read</p>
+  <p class="chart-sub">Llama-3.2-3B, 6,894-token document. Reopening loads a 58 MB file of saved state next to the notes on the SSD.</p>
+  <svg id="chartD" viewBox="0 0 640 150" role="img" aria-label="Bar chart: read again 24.3 s, read again layer by layer 18.7 s, reopen 0.46 s."></svg>
+  <details><summary>Table view</summary>
+  <table>
+    <tr><th>Returning to the document</th><th class="num">seconds</th></tr>
+    <tr><td>Read it again (chunk by chunk)</td><td class="num">24.3</td></tr>
+    <tr><td>Read it again (layer by layer)</td><td class="num">18.7</td></tr>
+    <tr><td>Reopen: 0.14 s + 0.32 s to the first new word</td><td class="num">0.46</td></tr>
+  </table>
+  </details>
+</div>
 <ul>
-  <li><strong>Reopen instead of re-reading:</strong> save the notes plus a small sidecar file; reopening took 0.46 s vs 24.3 s to read the document again (6,894 tokens).</li>
-  <li><strong>Layer-by-layer first read:</strong> 18.7 s instead of 24.3 s, and 0 bytes read back from the SSD.</li>
-  <li><strong>Reusing block choices for several words:</strong> holding them for 16 words got a code wrong; refreshing when the choice drifts kept 3/3 at 106 ms/word (vs 150 for <code>deferred</code>), but read more from the SSD.</li>
+  <li><strong>Reopen instead of re-reading: 52× faster.</strong> The notes are already on the SSD; what's missing after closing is a
+  small in-memory state (the index, scales, the first and latest words' notes, the last word's query). Saving it took 0.13 s.
+  After reopening, the model wrote exactly the same words as before closing. Measured in the same program with the model
+  already loaded; reopening from a fresh start (which adds loading the model) wasn't measured.</li>
+  <li><strong>Reading the document layer by layer:</strong> 18.7 s instead of 24.3 s and <strong>0 bytes</strong> read back from the
+  SSD (0.25 GB before). The old way re-reads every layer's earlier notes for every chunk: 6.6 GB at 32k tokens and
+  70.5 GB at 100k. The new way keeps one layer's notes in memory at a time, and its output matches plain mlx-lm at least as well.</li>
+  <li><strong>The native page reader</strong> (C, 32–64 threads) read 14,336 scattered pages in 68–91 ms vs 139–234 ms
+  with Python threads (2–2.6×).</li>
 </ul>
-<p class="small">These were measured once, at 6.9k tokens, with other jobs sharing the GPU.</p>
+
+<p><strong>Reusing block choices across words: faster, but it loses codes.</strong> Keep the chosen blocks ready and re-choose
+only every N words, or when the choice drifts:</p>
+<table>
+<tr><th>Decoding</th><th class="num">ms per word</th><th>Codes found</th><th class="num">SSD MB per word</th></tr>
+<tr><td>Re-choose every word, skip blocks not loaded yet (<code>deferred</code>)</td><td class="num">108</td><td>3/3</td><td class="num">12.7</td></tr>
+<tr><td>Re-choose every 16 words</td><td class="num">42</td><td>2/3 (blue=7389, should be 7890)</td><td class="num">6.7</td></tr>
+<tr><td>Re-choose every 4 words</td><td class="num">39</td><td>2/3</td><td class="num">5.8</td></tr>
+<tr><td>Re-choose every 2 words</td><td class="num">84</td><td>3/3</td><td class="num">11.5</td></tr>
+<tr><td>Re-choose when the choice drifts (0.5)</td><td class="num">36</td><td>2/3</td><td class="num">1.8</td></tr>
+<tr><td>Re-choose when the choice drifts (0.6)</td><td class="num">61–91</td><td>3/3</td><td class="num">12.1</td></tr>
+</table>
+<p class="small">The blocks a word needs change a lot from one word to the next (about 60% overlap), so holding a choice
+for even 4 words lost a code. The settings that kept all codes read as much from the SSD as choosing every word.
+Small Mac facts that mattered: with <code>F_NOCACHE</code> macOS still keeps ~14 MiB of the file cached; SSD reads can land
+straight in GPU memory with no copy (scattering 2,000 pages took 1.8 ms).</p>
 
 <!-- ============================================================ -->
 <h2>4. The research question: can we guess early without retraining?</h2>
@@ -579,6 +616,30 @@ function bindTip(node, fn) {
     x0 += w + gap;
   }
   txt(svg, 0, 60, "40 documents: first set (11 / 9 / 0) + new set (12 / 6 / 2)");
+})();
+/* ---------- Chart D: returning-document bars ---------- */
+(function () {
+  const svg = document.getElementById("chartD");
+  const rows = [
+    { name: "Read it again (chunk by chunk)", v: 24.3 },
+    { name: "Read it again (layer by layer)", v: 18.7 },
+    { name: "Reopen the saved notes", v: 0.46, note: "52× faster" },
+  ];
+  const m = { l: 210, r: 120, t: 8 }, W = 640, band = 40, bh = 20;
+  const x = v => m.l + v / 25 * (W - m.l - m.r);
+  for (const v of [0, 5, 10, 15, 20, 25]) {
+    el("line", { x1: x(v), x2: x(v), y1: m.t, y2: m.t + rows.length * band, class: v === 0 ? "axis" : "grid" }, svg);
+    txt(svg, x(v), m.t + rows.length * band + 16, v + " s", { "text-anchor": "middle" });
+  }
+  rows.forEach((r, i) => {
+    const y = m.t + i * band + (band - bh) / 2, w = Math.max(x(r.v) - x(0), 2), rr = Math.min(4, w / 2);
+    const x0 = x(0);
+    el("path", { d: `M${x0},${y} h${w - rr} a${rr},${rr} 0 0 1 ${rr},${rr} v${bh - 2 * rr} a${rr},${rr} 0 0 1 -${rr},${rr} h-${w - rr} z`, class: "seg-fit" }, svg);
+    txt(svg, m.l - 10, y + 14, r.name, { "text-anchor": "end", class: "ink" });
+    txt(svg, x0 + w + 8, y + 14, r.v + " s" + (r.note ? " · " + r.note : ""), { class: "ink", "font-weight": r.note ? 600 : 400 });
+    const hit = el("rect", { x: 0, y: m.t + i * band, width: W, height: band, class: "hit" }, svg);
+    bindTip(hit, () => ({ head: r.name, rows: [{ value: r.v + " s", label: r.note ? "to the first new word (0.14 s reopen + 0.32 s)" : "prefill time" }] }));
+  });
 })();
 </script>
 </body>

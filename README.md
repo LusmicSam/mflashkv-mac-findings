@@ -19,6 +19,15 @@ training, no extra data.
   barely fails (0.82 vs 0.86 for the real query) and the fit changes little (0.86): the gain so far shows only
   where the plain guess breaks down.
 
+**Other experiments (making it faster, 6,894-token document, measured once):**
+- Reopening a document already read: **0.46 s vs 24.3 s** to read it again (**52x**), same output as before closing
+  (same process, model already loaded).
+- Reading the document layer by layer: 18.7 s vs 24.3 s and **0 bytes** read back from the SSD (the old way reads
+  70.5 GB at 100k tokens).
+- 100k tokens decode in ~3.5 GB where plain mlx-lm needs ~14.3 GB; where plain fits, plain is faster.
+- Reusing block choices across words is faster but lost a hidden code; the settings that kept all codes read as much
+  from the SSD as choosing every word.
+
 **Read:**
 - [`index.html`](index.html) — plain-language report with charts
   (rendered at https://lusmicsam.github.io/mflashkv-mac-findings/ if GitHub Pages is on)
