@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MFlashKV on a Mac — what it is, what we built, what we found</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11,11,11,0.10);
+  --fit: #257de0;      /* categorical slot 1 — "with fit" */
+  --nofit: #f47230;    /* categorical slot 2 — "no fit" */
+  --neutral: #c2c2c2;  /* ties, connectors */
+  --wash: rgba(37,125,224,0.08);
+  --good-text: #006c10;
+  --on-neutral: #0b0b0b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --fit: #338ced; --nofit: #e76624; --neutral: #474747; --wash: rgba(51,140,237,0.12);
+    --good-text: #53c556;
+    --on-neutral: #ffffff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 880px; margin: 0 auto; padding: 32px 20px 80px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 22px; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--grid); }
+h3 { font-size: 17px; margin: 28px 0 8px; }
+p, li { max-width: 74ch; }
+.sub { color: var(--ink-2); margin: 0 0 24px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin: 16px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 20px 0; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+.tile .label { color: var(--ink-2); font-size: 14px; }
+.tile .value { font-size: 32px; font-weight: 600; line-height: 1.2; margin: 6px 0 4px; }
+.tile .note { color: var(--ink-2); font-size: 13px; }
+.callout { border-left: 3px solid var(--fit); background: var(--wash); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+.warn { border-left-color: var(--axis); background: transparent; border: 1px solid var(--border); border-left: 3px solid var(--axis); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 8px 0; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--ink-2); font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--grid); padding: 1px 5px; border-radius: 4px; }
+details { margin: 8px 0; }
+summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+.chart-title { font-weight: 600; margin: 0; }
+.chart-sub { color: var(--ink-2); font-size: 14px; margin: 2px 0 10px; }
+.legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.sw-line { width: 16px; height: 2px; display: inline-block; border-radius: 1px; }
+.sw-rect { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.bg-fit { background: var(--fit); } .bg-nofit { background: var(--nofit); } .bg-neutral { background: var(--neutral); }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--ink-2); font-size: 12px; font-family: inherit; }
+svg .ink { fill: var(--ink); }
+svg .grid { stroke: var(--grid); stroke-width: 1; }
+svg .axis { stroke: var(--axis); stroke-width: 1; }
+svg .l-fit { stroke: var(--fit); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+svg .l-nofit { stroke: var(--nofit); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+svg .d-fit { fill: var(--fit); stroke: var(--surface); stroke-width: 2; }
+svg .d-nofit { fill: var(--nofit); stroke: var(--surface); stroke-width: 2; }
+svg .conn { stroke: var(--neutral); stroke-width: 2; }
+svg .ref { stroke: var(--ink-2); stroke-width: 1; }
+svg .hit { fill: transparent; cursor: default; outline: none; }
+svg .hit:focus-visible, svg .seg:focus-visible { stroke: var(--ink); stroke-width: 1; }
+svg .cross { stroke: var(--axis); stroke-width: 1; }
+svg .seg-fit { fill: var(--fit); } svg .seg-nofit { fill: var(--nofit); } svg .seg-neutral { fill: var(--neutral); }
+svg .in-label { fill: #ffffff; font-weight: 600; font-size: 13px; }
+svg .in-label-neutral { fill: var(--on-neutral); font-weight: 600; font-size: 13px; }
+svg .box { fill: var(--surface); stroke: var(--axis); stroke-width: 1; }
+svg .box-hi { fill: var(--wash); stroke: var(--ink-2); stroke-width: 1; }
+svg .arrow { stroke: var(--ink-2); stroke-width: 1.5; fill: none; }
+svg .arrowhead { fill: var(--ink-2); }
+#tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.12); max-width: 280px; z-index: 10; }
+#tip .tip-head { color: var(--ink-2); margin-bottom: 4px; }
+#tip .tip-row { display: flex; align-items: center; gap: 8px; }
+#tip .tip-row strong { font-variant-numeric: tabular-nums; }
+#tip .tip-label { color: var(--ink-2); }
+#tip .key { width: 12px; height: 2px; display: inline-block; }
+#tip .key.fit { background: var(--fit); } #tip .key.nofit { background: var(--nofit); } #tip .key.neutral { background: var(--neutral); }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--ink-2); }
+.yes { color: var(--good-text); font-weight: 600; }
+ol.steps li { margin-bottom: 6px; }
+.small { font-size: 14px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>MFlashKV on a Mac — what it is, what we built, what we found</h1>
+<p class="sub">Notes from a two-day experiment on a MacBook (M4, 16 GB), 10–11 December 2026 ·
+model: Llama-3.2-3B-Instruct (4-bit) · draft research notes, not peer-reviewed ·
+code and raw results are not published; full tables in <a href="FINDINGS.md" style="color:inherit">FINDINGS.md</a></p>
+
+<div class="tiles">
+  <div class="tile">
+    <div class="label">Long document that plain MLX can't hold</div>
+    <div class="value">100k tokens, 3.5 GB</div>
+    <div class="note">plain mlx-lm would need ~14.3 GB; 3 of 3 hidden codes found</div>
+  </div>
+  <div class="tile">
+    <div class="label">Reopen a document already read</div>
+    <div class="value">0.46 s vs 24.3 s</div>
+    <div class="note">save the model's notes, reopen instead of re-reading (6.9k tokens)</div>
+  </div>
+  <div class="tile">
+    <div class="label">New idea: correct the early guess</div>
+    <div class="value">0.23 → 0.60</div>
+    <div class="note">code accuracy, guessing 4 layers ahead, 20 fresh documents, test fixed in advance</div>
+  </div>
+</div>
+
+<div class="callout">
+<strong>The whole story in three sentences.</strong>
+MFlashKV (MiniMax) keeps a model's memory of a long document on an SSD and guesses, two layers early,
+which pieces the model will need, so the slow SSD read finishes in time; to guess well, they
+<em>retrain</em> the model. We rebuilt the idea on a Mac and found a way to make the early guess much
+better <em>without any training</em> — a small correction learned from the document itself while it is being read.
+It doesn't help when guessing 2 layers ahead, but when guessing 4 layers ahead it rescues answer accuracy
+(0.23 → 0.60), which gives the SSD twice as much time to deliver.
+</div>
+
+<!-- ============================================================ -->
+<h2>1. The problem, in plain words</h2>
+<p>When a language model reads a document, it writes <strong>notes</strong> for every word it has seen, in every
+layer: a "key" (what this word is about) and a "value" (what to remember about it). This is the
+<strong>KV cache</strong>. To write each new word of its answer, the model looks back through these notes.</p>
+<p>The notes are big. For Llama-3.2-3B they take <strong>112 KB per word</strong>
+(28 layers × 8 heads × 128 numbers × key and value × 2 bytes). A 100,000-word document
+needs about <strong>11 GB</strong> of notes — more than a 16 GB Mac can spare once the model and the apps are loaded.</p>
+<p>Two facts make a way out possible:</p>
+<ul>
+  <li><strong>The model only needs a few notes at a time.</strong> For each new word, most of the
+  attention lands on a small set of earlier passages. So you can keep all notes on the SSD and load only the
+  top few blocks (<em>top-k</em>) each step.</li>
+  <li><strong>But the SSD is slow</strong> compared with memory. If you only find out which blocks you need at the moment
+  you need them, every step waits for the SSD.</li>
+</ul>
+<p>The fix is to <strong>guess early</strong>: decide which blocks layer <em>l</em> will need while the model is still
+working on an earlier layer, start reading them, and have them ready on arrival. That guess is what this
+whole project is about.</p>
+
+<!-- ============================================================ -->
+<h2>2. What MFlashKV is (from the paper and the repo)</h2>
+<p>MFlashKV is a system from MiniMax (paper: <em>"MFlashKV: LLM Model and Storage Infrastructure Co-Design for
+High-Performance Sparse Attention Serving"</em>, code: <code>github.com/MiniMax-AI/MFlashKV</code>). It serves
+their very large production model, MiniMax-M4 (3T-parameter class), with the KV cache on SSDs instead of
+expensive GPU memory (HBM) or host RAM.</p>
+
+<table>
+<tr><th>Piece</th><th>What it does</th></tr>
+<tr><td>4 KiB pages</td><td>The notes are stored as 4 KiB blocks, so each missing block costs exactly one SSD read.</td></tr>
+<tr><td>Index in fast memory</td><td>A small, compressed "index" of every block stays in GPU memory, so choosing the top blocks never touches the SSD.</td></tr>
+<tr><td><strong>Trained 2-layer lookahead</strong></td><td>The model is <em>trained</em> so that layer <em>l</em> picks its blocks from the hidden state of layer <em>l</em>−2.
+The two layers in between become a window in which selection and the SSD read are hidden.</td></tr>
+<tr><td>Cache planner</td><td>One exact-LRU pool in GPU memory, shared by all layers and requests, warmed from what the prompt already selected.</td></tr>
+<tr><td>GPU-driven SSD transport</td><td>The GPU itself drives the NVMe SSD's queues — no CPU work per read. A Linux kernel module
+(<code>mflashkv_target.ko</code>) takes exclusive control of a whole SSD controller.</td></tr>
+</table>
+
+<p><strong>Why the training matters — their own numbers.</strong> Without retraining, using the state from 2 layers earlier
+misses a median of <strong>16–18%</strong> of the blocks the layer would really have picked, and RULER-32K multi-key
+retrieval drops from <strong>81.8% to 70.2%</strong>. Retraining brings accuracy back to the original model's level.
+They report 1.5–1.8× the throughput of the previous best system (Janus).</p>
+
+<div class="callout warn">
+<strong>Why it can't run on a Mac.</strong> The repo needs an NVIDIA Hopper GPU (CUDA SM90+) or a Huawei Ascend 950,
+plus a Linux kernel module that unbinds an SSD from the operating system and hands its queues to the GPU.
+A Mac has no CUDA, no way to load that module, and its only SSD is the system disk.
+So we didn't run MFlashKV; we <strong>rebuilt its ideas</strong> with what a Mac does have.
+</div>
+
+<!-- ============================================================ -->
+<h2>3. What we built: <code>mflashkv-mac</code></h2>
+<p>A Python + MLX engine that runs Llama-3.2-3B with its notes on the Mac's internal SSD. Here is how each MFlashKV piece
+was translated:</p>
+<table>
+<tr><th>MFlashKV</th><th>Mac version</th></tr>
+<tr><td>GPU memory (HBM) is the fast tier</td><td>A Mac has one shared memory for CPU and GPU, so the "fast tier" is a RAM budget we choose (e.g. 0.5 GB of notes).</td></tr>
+<tr><td>4 KiB pages, FP8</td><td>Same: 16 words × 1 head × 1 layer, key + value in FP8 = 4096 bytes.</td></tr>
+<tr><td>GPU drives the SSD directly</td><td>Batched <code>preadv</code> reads with <code>F_NOCACHE</code>, landing straight in memory the GPU can read (no copy).</td></tr>
+<tr><td>Trained lookahead indexer</td><td>Not possible without retraining → per-block average key as the index, and the model's own layer weights for the early guess.</td></tr>
+<tr><td>Exact-LRU pool</td><td>Same idea: a pool of hot pages, least-recently-used out first, pinned during a step.</td></tr>
+</table>
+
+<h3>Ways to run it (decode modes)</h3>
+<table>
+<tr><th>Mode</th><th>What it does</th></tr>
+<tr><td><code>dense</code></td><td>All notes, read back from the SSD — must equal plain mlx-lm (it does: same tokens, logits cosine 0.9995+).</td></tr>
+<tr><td><code>sync</code></td><td>Each layer picks its top-k blocks with its <em>real</em> query, then waits for the SSD. The best a top-k picker can do.</td></tr>
+<tr><td><code>flashkv</code></td><td>MFlashKV-style: blocks guessed <em>d</em> layers early with the layer's own weights, read while earlier layers compute.</td></tr>
+<tr><td><code>flashkv_fit</code></td><td><strong>New:</strong> the same guess plus a correction learned from the document (section 4).</td></tr>
+<tr><td><code>deferred</code></td><td>Real query, one GPU job per word; blocks not yet loaded are skipped for that word and loaded for the next (close to FreeKV).</td></tr>
+</table>
+
+<h3>How fast and how big (Llama-3.2-3B, 3 hidden codes per document)</h3>
+<table>
+<tr><th>Document length</th><th class="num">plain mlx-lm</th><th class="num">our engine (flashkv)</th><th>Codes found</th></tr>
+<tr><td>7k tokens</td><td class="num">29 ms/word · 3.1 GB</td><td class="num">61 ms/word · ~2.5 GB</td><td>3/3</td></tr>
+<tr><td>32k tokens</td><td class="num">60 ms/word · 6.0 GB</td><td class="num">71 ms/word · ~2.6 GB</td><td>3/3 both</td></tr>
+<tr><td>100k tokens</td><td class="num">doesn't fit (~14.3 GB)</td><td class="num">105 ms/word · ~2.9 GB (3.5 GB peak)</td><td>3/3</td></tr>
+</table>
+<p class="small">Honest reading: where the plain model fits in memory, it is faster. The SSD version pays off only
+when the notes don't fit — at 100k it runs in a quarter of the memory. Reading the 100k document the first time
+took 749 s.</p>
+
+<h3>Faster plumbing (a parallel build in the same project)</h3>
+<ul>
+  <li><strong>Reopen instead of re-reading:</strong> save the notes plus a small sidecar file; reopening took 0.46 s vs 24.3 s to read the document again (6,894 tokens).</li>
+  <li><strong>Layer-by-layer first read:</strong> 18.7 s instead of 24.3 s, and 0 bytes read back from the SSD.</li>
+  <li><strong>Reusing block choices for several words:</strong> holding them for 16 words got a code wrong; refreshing when the choice drifts kept 3/3 at 106 ms/word (vs 150 for <code>deferred</code>), but read more from the SSD.</li>
+</ul>
+<p class="small">These were measured once, at 6.9k tokens, with other jobs sharing the GPU.</p>
+
+<!-- ============================================================ -->
+<h2>4. The research question: can we guess early without retraining?</h2>
+<p>Most people can't retrain a 3B (or 3T) model. So the question was: <strong>how good can the early guess get on an
+untrained model, and does it matter for answers?</strong></p>
+
+<div class="card">
+<p class="chart-title">Guessing early: the further ahead, the more time for the SSD — and the worse the guess</p>
+<p class="chart-sub">Schematic. The guess for layer <em>l</em> is made from the state entering an earlier layer.</p>
+<svg viewBox="0 0 640 190" role="img" aria-label="Diagram: five layers in a row from l minus 4 to l. A guess made at layer l minus 2 leaves 2 layers of compute to hide the SSD read; a guess made at layer l minus 4 leaves 4 layers.">
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+  <g>
+    <rect class="box-hi" x="20"  y="70" width="96" height="44" rx="6"/><text x="68"  y="97" text-anchor="middle" class="ink">layer l−4</text>
+    <rect class="box"    x="140" y="70" width="96" height="44" rx="6"/><text x="188" y="97" text-anchor="middle" class="ink">layer l−3</text>
+    <rect class="box-hi" x="260" y="70" width="96" height="44" rx="6"/><text x="308" y="97" text-anchor="middle" class="ink">layer l−2</text>
+    <rect class="box"    x="380" y="70" width="96" height="44" rx="6"/><text x="428" y="97" text-anchor="middle" class="ink">layer l−1</text>
+    <rect class="box"    x="500" y="70" width="120" height="44" rx="6"/><text x="560" y="90" text-anchor="middle" class="ink">layer l</text><text x="560" y="106" text-anchor="middle">needs the blocks</text>
+    <path class="arrow" d="M308,68 C360,30 500,30 548,66" marker-end="url(#ah)"/>
+    <text x="428" y="34" text-anchor="middle">guess 2 ahead (MFlashKV)</text>
+    <path class="arrow" d="M68,116 C160,178 480,178 560,118" marker-end="url(#ah)"/>
+    <text x="314" y="176" text-anchor="middle">guess 4 ahead: twice the time to hide the SSD read, but a staler guess</text>
+  </g>
+</svg>
+</div>
+
+<h3>The idea: a correction learned from your own document</h3>
+<ol class="steps">
+  <li>While the model reads the document (it has to anyway), keep the internal state of 4,096 of its words at every layer.</li>
+  <li>For each layer, compare the <strong>early guess</strong> (made from the state <em>d</em> layers earlier) with the
+  <strong>real query</strong> the layer actually produced. The difference is the guess's error.</li>
+  <li>Fit a small linear map — like a line of best fit — that predicts that error from the early state
+  (ridge regression, compressed to rank 128).</li>
+  <li>While answering, add the predicted error to every early guess. Nothing in the model changes.</li>
+</ol>
+<details>
+<summary>For the curious: the exact recipe</summary>
+<p>For layer <em>l</em> ≥ 1 and distance <em>d</em>, with source layer <em>s</em> = max(0, <em>l</em>−<em>d</em>):
+X = norm<sub>l</sub>(h<sub>s</sub>), Y = q_proj<sub>l</sub>(norm<sub>l</sub>(h<sub>l</sub>)) − q_proj<sub>l</sub>(X) on 4,096
+sampled prompt rows (the first 64 tokens skipped). Solve ridge (λ = 1e-2, float64), keep a rank-128 factorisation W ≈ A·B
+(randomised SVD, 2 power iterations). At decode: q̂<sub>l</sub> = q_proj<sub>l</sub>(norm<sub>l</sub>(h<sub>s</sub>)) + (x·A)·B,
+then RoPE and the usual top-k over per-block mean keys. Memory ≈ 40 MB for all layers. Fit time ≈ 16 s per 16k-token
+document (reading it takes ≈ 24 s).</p>
+</details>
+<p class="small">Closest prior work: guessing from earlier layers (InfiniGen, Janus, ScoutAttention, EarlySelectKV) and ridge maps
+between layers fitted <em>offline</em> on other data (RidgeFill). We found no work that fits the map <em>per prompt, during prefill</em>
+— this check was done by a web-search agent, so treat it as likely, not certain.</p>
+
+<!-- ============================================================ -->
+<h2>5. What we found</h2>
+
+<h3>5.1 The guess gets much better (attention level)</h3>
+<p>First test: for each layer, how many blocks does the early guess need to fetch to capture as much attention as the
+real query's top blocks? Fewer = fewer SSD reads.</p>
+
+<div class="card">
+  <p class="chart-title">Blocks the early guess must fetch to match the real query, by how far ahead it guesses</p>
+  <p class="chart-sub">Llama-3.2-3B, 16k-token documents, top-64 blocks. 1.0× = as many as the real query.</p>
+  <div class="legend"><span><i class="sw-line bg-nofit"></i>no fit (MFlashKV-style, untrained)</span><span><i class="sw-line bg-fit"></i>with fit</span></div>
+  <svg id="chartA" viewBox="0 0 640 300" role="img" aria-label="Line chart: blocks needed vs distance; no fit rises from 1.17 to 1.78, with fit from 1.06 to 1.21."></svg>
+  <details><summary>Table view</summary>
+  <table>
+    <tr><th>Guess distance</th><th class="num">no fit</th><th class="num">with fit</th><th class="num">SSD reads saved</th><th class="num">real top blocks missed (no fit → fit)</th></tr>
+    <tr><td>1 layer</td><td class="num">1.17×</td><td class="num">1.06×</td><td class="num">9%</td><td class="num">24% → 17%</td></tr>
+    <tr><td>2 layers (MFlashKV)</td><td class="num">1.33×</td><td class="num">1.11×</td><td class="num">17%</td><td class="num">33% → 23%</td></tr>
+    <tr><td>3 layers</td><td class="num">1.53×</td><td class="num">1.16×</td><td class="num">24%</td><td class="num">41% → 27%</td></tr>
+    <tr><td>4 layers</td><td class="num">1.78×</td><td class="num">1.21×</td><td class="num">32%</td><td class="num">48% → 30%</td></tr>
+  </table>
+  </details>
+</div>
+
+<p>Same test on the words the model actually wrote while answering (6 documents, 114 answer words). The fit closed
+<strong>60%</strong> of the gap to the real query at 2 layers ahead and <strong>70%</strong> at 4 layers ahead, and helped on every document.</p>
+<table>
+<tr><th>Distance</th><th class="num">Attention captured: real query</th><th class="num">no fit</th><th class="num">with fit</th><th class="num">real top blocks covered (no fit → fit)</th></tr>
+<tr><td>2 layers</td><td class="num">0.468</td><td class="num">0.425</td><td class="num">0.451</td><td class="num">65% → 75%</td></tr>
+<tr><td>4 layers</td><td class="num">0.468</td><td class="num">0.368</td><td class="num">0.438</td><td class="num">50% → 68%</td></tr>
+</table>
+<p class="small">The second model (Qwen3-1.7B, attention level only) showed the same pattern: the fit closed ~45% of the 2-layer gap.</p>
+
+<h3>5.2 Does a better guess give better answers?</h3>
+<p>The task: a 16k-token document hides 24 six-digit codes in 24 rooms; the model is asked for 4 of them.
+The early guess picks 32 blocks (512 of the 16k words) per layer, as MFlashKV would. Each setting decodes the same
+document from the same state, so the comparison is fair, document by document.</p>
+
+<div class="card">
+  <p class="chart-title">Share of codes found, without and with the fit</p>
+  <p class="chart-sub">Llama-3.2-3B, 16k tokens, top-32 blocks, 20 documents × 4 codes per panel. "1.5×" = fetch 50% more blocks than the guess's top 32.</p>
+  <div class="legend"><span><i class="sw-dot bg-nofit"></i>no fit</span><span><i class="sw-dot bg-fit"></i>with fit</span><span><i class="sw-line" style="background:var(--ink-2)"></i>real query, top-32 (<code>sync</code>)</span></div>
+  <svg id="chartB" viewBox="0 0 640 430" role="img" aria-label="Dumbbell chart of accuracy without and with the fit, in two panels."></svg>
+  <details><summary>Table view</summary>
+  <table>
+    <tr><th>Set</th><th>Setting</th><th class="num">no fit</th><th class="num">with fit</th><th class="num">documents better / worse</th><th class="num">p (sign test)</th></tr>
+    <tbody id="tableB"></tbody>
+  </table>
+  <p class="small">Plain mlx-lm (all notes in memory): 0.863 on both sets. Real query, top-32: 0.738 (first set), 0.625 (new set).</p>
+  </details>
+</div>
+
+<ul>
+  <li><strong>2 layers ahead (MFlashKV's distance): no gain.</strong> The fit made the guess overlap more with the real picks
+  (0.61 → 0.68), but answers didn't improve at any fetch budget. A promising early hint after 4 documents
+  (0.69 vs 0.56) disappeared at 20 — it was luck.</li>
+  <li><strong>4 layers ahead: a large gain, twice.</strong> On the first 20 documents: 0.31 → 0.55, better on 11, worse on 0.
+  Then a <strong>confirmation test written down before running it</strong>, on 20 new documents: 0.23 → 0.60, better on 12, worse on 2
+  (p = 0.013). It held at the normal budget too (0.15 → 0.41, 11 better / 1 worse).</li>
+  <li><strong>What that buys:</strong> with the fit, guessing 4 layers ahead (fetching 1.5×) scores about the same as the
+  real query itself (0.60 vs 0.63 on the new set) and as the plain guess at 2 layers ahead (0.55 vs 0.53 on the first set). The SSD gets four layers of compute
+  to deliver each read instead of two.</li>
+</ul>
+
+<div class="card">
+  <p class="chart-title">Main test (4 layers ahead, 1.5×): all 40 documents, fit vs no fit</p>
+  <p class="chart-sub">Each document counts once, whichever way it went. Both sets pooled.</p>
+  <svg id="chartC" viewBox="0 0 640 70" role="img" aria-label="Segmented bar: fit better on 23 documents, same on 15, worse on 2."></svg>
+  <div class="legend"><span><i class="sw-rect bg-fit"></i>fit better</span><span><i class="sw-rect bg-neutral"></i>same score</span><span><i class="sw-rect bg-nofit"></i>fit worse</span></div>
+  <p class="small">23 better, 15 same, 2 worse. The chance of a split this one-sided if the fit did nothing is about 2 in 100,000 (sign test).</p>
+</div>
+
+<div class="callout warn">
+<strong>Still open.</strong> On a bigger model (Llama-3.1-8B) the run stopped after 7 of 20 documents: real query 0.86, 4-ahead guess 0.82 without the fit and 0.86 with it (1 better, 1 worse, 5 the same). The bigger model's plain guess doesn't break down at this budget, so there is little to rescue: so far the gain shows only where the plain guess fails.
+Everything here is one model family, one task (hidden codes), one length (16k) and one tight budget (top-32).
+Guessing early still costs accuracy on its own (real query 0.74 → plain 2-ahead guess 0.53 on the first set), as MFlashKV found.
+We have not yet measured whether guessing 4 ahead actually makes the Mac faster end to end.
+</div>
+
+<!-- ============================================================ -->
+<h2>6. What I learned</h2>
+<h3>About MFlashKV</h3>
+<ul>
+  <li>Most of MFlashKV is <strong>storage plumbing</strong> (GPU-driven NVMe queues, a kernel module, 4 KiB blocks). The clever
+  model part is small: train the picker to choose from 2 layers earlier.</li>
+  <li>The <strong>early guess is the weak spot</strong>. Their paper says so (81.8% → 70.2% untrained); on Llama-3.2-3B we saw the
+  same thing (0.74 → 0.53). Training is their fix; a per-document correction is a cheap fix for models you can't retrain.</li>
+  <li>The ideas that need no special hardware — pages, an in-memory index, an LRU pool warmed from the prompt — all carried over to a Mac.</li>
+</ul>
+<h3>About doing this on a Mac</h3>
+<ul>
+  <li>A Mac has no separate GPU memory, so "keep it in HBM" becomes "keep it within a RAM budget you choose".</li>
+  <li><strong>macOS quietly caches files in RAM.</strong> Without <code>F_NOCACHE</code>, "SSD reads" were really memory reads — I caught
+  this the first day. Even with it, macOS keeps about 14 MiB of the file cached, so tests now check bytes, not percentages.</li>
+  <li><strong>Where the plain model fits, the plain model wins</strong> (7k: 2× faster; 32k: 20% faster). The SSD only pays off when
+  the notes don't fit.</li>
+  <li>There is a speed floor: the model's own weight maths costs ~21–29 ms per word, so a 50× speed-up can't come from decoding.
+  The real 50× win was <em>reopening</em> a document already read (0.46 s vs 24.3 s).</li>
+</ul>
+<h3>About research</h3>
+<ul>
+  <li><strong>Prior art moves fast.</strong> An MLX SSD-KV project for Macs appeared a day before we started, and skipping missing
+  blocks for one step matches FreeKV. Checking first narrowed the claim to the one idea that looked new.</li>
+  <li><strong>Better attention numbers ≠ better answers.</strong> At 2 layers ahead the guess improved clearly and answers didn't move.</li>
+  <li><strong>Small samples lie.</strong> The 4-document hint vanished at 20. Count documents, not codes (4 codes from one document
+  aren't 4 independent tries), and write the test down before running it.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2>7. How it was built</h2>
+<p>A Python + MLX engine (code not published here): an FP8 page store on the SSD with <code>F_NOCACHE</code> and a
+check that the file isn't secretly cached in RAM; a RAM pool of hot pages; the decode modes above; a zero-copy pool
+where SSD reads land straight in GPU-visible memory; save/reopen of a read document; and the experiments in section 5.
+Tests check that the SSD engine with all blocks gives the same output as plain mlx-lm.</p>
+
+<h2>Glossary</h2>
+<table>
+<tr><td><strong>KV cache</strong></td><td>The model's notes on every word it has read: keys and values, per layer.</td></tr>
+<tr><td><strong>Layer</strong></td><td>One of the model's 28 processing steps per word; each has its own notes.</td></tr>
+<tr><td><strong>Block / page</strong></td><td>16 words' notes for one head of one layer — 4 KiB on the SSD.</td></tr>
+<tr><td><strong>Top-k</strong></td><td>Load only the k most relevant blocks per step (here 32 or 64).</td></tr>
+<tr><td><strong>Query</strong></td><td>What the current word is looking for; it's compared with the keys to pick blocks.</td></tr>
+<tr><td><strong>Lookahead</strong></td><td>Choosing a layer's blocks from an earlier layer's state, so the SSD read can start early.</td></tr>
+<tr><td><strong>Prefill / decode</strong></td><td>Reading the document / writing the answer, one word at a time.</td></tr>
+<tr><td><strong>Sign test</strong></td><td>Counts documents where the fit did better vs worse and asks how likely that split is by chance.</td></tr>
+</table>
+
+</main>
+<div id="tip" hidden></div>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function txt(parent, x, y, s, attrs) {
+  const t = el("text", Object.assign({ x, y }, attrs || {}), parent);
+  t.textContent = s;
+  return t;
+}
+
+/* ---------- tooltip (textContent only) ---------- */
+const tip = document.getElementById("tip");
+function showTip(anchor, head, rows, evt) {
+  tip.replaceChildren();
+  if (head) { const h = document.createElement("div"); h.className = "tip-head"; h.textContent = head; tip.appendChild(h); }
+  for (const r of rows) {
+    const row = document.createElement("div"); row.className = "tip-row";
+    if (r.key) { const k = document.createElement("span"); k.className = "key " + r.key; row.appendChild(k); }
+    const v = document.createElement("strong"); v.textContent = r.value;
+    const l = document.createElement("span"); l.className = "tip-label"; l.textContent = r.label;
+    row.append(v, l); tip.appendChild(row);
+  }
+  tip.hidden = false;
+  let x, y;
+  if (evt && evt.clientX !== undefined && evt.type.startsWith("pointer")) { x = evt.clientX; y = evt.clientY; }
+  else { const b = anchor.getBoundingClientRect(); x = b.left + b.width / 2; y = b.top; }
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let left = x + 14, top = y - h - 10;
+  if (left + w > window.innerWidth - 8) left = x - w - 14;
+  if (top < 8) top = y + 16;
+  tip.style.left = (left + window.scrollX) + "px";
+  tip.style.top = (top + window.scrollY) + "px";
+}
+function hideTip() { tip.hidden = true; }
+function bindTip(node, fn) {
+  node.setAttribute("tabindex", "0");
+  const on = e => { const t = fn(); showTip(node, t.head, t.rows, e); if (t.onShow) t.onShow(); };
+  const off = () => { hideTip(); const t = fn(); if (t.onHide) t.onHide(); };
+  node.addEventListener("pointerenter", on);
+  node.addEventListener("pointermove", on);
+  node.addEventListener("pointerleave", off);
+  node.addEventListener("focus", on);
+  node.addEventListener("blur", off);
+}
+
+/* ---------- Chart A: budget to match, line chart ---------- */
+(function () {
+  const svg = document.getElementById("chartA");
+  const data = [
+    { d: 1, nofit: 1.17, fit: 1.06, saved: "9%",  miss: "24% → 17%" },
+    { d: 2, nofit: 1.33, fit: 1.11, saved: "17%", miss: "33% → 23%" },
+    { d: 3, nofit: 1.53, fit: 1.16, saved: "24%", miss: "41% → 27%" },
+    { d: 4, nofit: 1.78, fit: 1.21, saved: "32%", miss: "48% → 30%" },
+  ];
+  const m = { l: 48, r: 120, t: 16, b: 44 }, W = 640, H = 300;
+  const x = d => m.l + (d - 1) / 3 * (W - m.l - m.r);
+  const y = v => m.t + (2.0 - v) / 1.0 * (H - m.t - m.b);
+  for (const v of [1.0, 1.25, 1.5, 1.75, 2.0]) {
+    el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v === 1.0 ? "axis" : "grid" }, svg);
+    txt(svg, m.l - 8, y(v) + 4, v.toFixed(2) + "×", { "text-anchor": "end" });
+  }
+  for (const p of data) txt(svg, x(p.d), H - m.b + 18, p.d + (p.d === 1 ? " layer" : " layers"), { "text-anchor": "middle" });
+  txt(svg, (m.l + W - m.r) / 2, H - 6, "how far ahead the guess is made", { "text-anchor": "middle" });
+  txt(svg, W - m.r, y(1.0) - 6, "real query = 1.0×", { "text-anchor": "end" });
+  const path = k => data.map((p, i) => (i ? "L" : "M") + x(p.d) + "," + y(p[k])).join(" ");
+  el("path", { d: path("nofit"), class: "l-nofit" }, svg);
+  el("path", { d: path("fit"), class: "l-fit" }, svg);
+  const cross = el("line", { y1: m.t, y2: H - m.b, class: "cross", visibility: "hidden" }, svg);
+  for (const p of data) {
+    el("circle", { cx: x(p.d), cy: y(p.nofit), r: 4, class: "d-nofit" }, svg);
+    el("circle", { cx: x(p.d), cy: y(p.fit), r: 4, class: "d-fit" }, svg);
+  }
+  const last = data[data.length - 1];
+  txt(svg, x(4) + 10, y(last.nofit) + 4, "no fit 1.78×", { class: "ink" });
+  txt(svg, x(4) + 10, y(last.fit) + 4, "with fit 1.21×", { class: "ink" });
+  const step = (W - m.l - m.r) / 3;
+  for (const p of data) {
+    const hit = el("rect", { x: x(p.d) - step / 2, y: m.t, width: step, height: H - m.t - m.b, class: "hit" }, svg);
+    bindTip(hit, () => ({
+      head: p.d + (p.d === 1 ? " layer" : " layers") + " ahead",
+      rows: [
+        { key: "nofit", value: p.nofit.toFixed(2) + "×", label: "no fit" },
+        { key: "fit", value: p.fit.toFixed(2) + "×", label: "with fit" },
+        { value: p.saved, label: "fewer SSD reads" },
+        { value: p.miss, label: "real top blocks missed" },
+      ],
+      onShow: () => { cross.setAttribute("x1", x(p.d)); cross.setAttribute("x2", x(p.d)); cross.setAttribute("visibility", "visible"); },
+      onHide: () => cross.setAttribute("visibility", "hidden"),
+    }));
+  }
+})();
+
+/* ---------- Chart B: dumbbell, two panels ---------- */
+(function () {
+  const svg = document.getElementById("chartB");
+  const panels = [
+    { name: "First set: 20 documents (seeds 0–19)", sync: 0.738, plain: 0.863, rows: [
+      { s: "2 ahead, 1×",    nofit: 0.525, fit: 0.450, w: 3,  l: 5, p: "0.73" },
+      { s: "2 ahead, 1.25×", nofit: 0.575, fit: 0.575, w: 4,  l: 2, p: "0.69" },
+      { s: "2 ahead, 1.5×",  nofit: 0.613, fit: 0.625, w: 2,  l: 1, p: "1.00" },
+      { s: "4 ahead, 1.5×",  nofit: 0.312, fit: 0.550, w: 11, l: 0, p: "0.001", hi: true },
+    ]},
+    { name: "New set, test fixed in advance: 20 documents (seeds 20–39)", sync: 0.625, plain: 0.863, rows: [
+      { s: "3 ahead, 1.5×", nofit: 0.400, fit: 0.525, w: 10, l: 3, p: "0.09" },
+      { s: "4 ahead, 1×",   nofit: 0.150, fit: 0.412, w: 11, l: 1, p: "0.006" },
+      { s: "4 ahead, 1.5×", nofit: 0.225, fit: 0.600, w: 12, l: 2, p: "0.013", hi: true },
+    ]},
+  ];
+  const m = { l: 120, r: 24 }, W = 640, rowH = 34;
+  const x = v => m.l + v * (W - m.l - m.r);
+  let y0 = 8;
+  const tbody = document.getElementById("tableB");
+  panels.forEach((P, pi) => {
+    txt(svg, 0, y0 + 14, P.name, { class: "ink", "font-weight": 600 });
+    const top = y0 + 30, bottom = top + P.rows.length * rowH;
+    for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+      el("line", { x1: x(v), x2: x(v), y1: top, y2: bottom, class: v === 0 ? "axis" : "grid" }, svg);
+      txt(svg, x(v), bottom + 16, v.toFixed(2), { "text-anchor": "middle" });
+    }
+    el("line", { x1: x(P.sync), x2: x(P.sync), y1: top - 6, y2: bottom, class: "ref" }, svg);
+    txt(svg, x(P.sync), top - 10, "real query " + P.sync.toFixed(2), { "text-anchor": "middle" });
+    P.rows.forEach((r, i) => {
+      const cy = top + i * rowH + rowH / 2;
+      txt(svg, 0, cy + 4, r.s, { class: r.hi ? "ink" : "", "font-weight": r.hi ? 600 : 400 });
+      el("line", { x1: x(Math.min(r.nofit, r.fit)), x2: x(Math.max(r.nofit, r.fit)), y1: cy, y2: cy, class: "conn" }, svg);
+      el("circle", { cx: x(r.nofit), cy, r: 5, class: "d-nofit" }, svg);
+      el("circle", { cx: x(r.fit), cy, r: 5, class: "d-fit" }, svg);
+      if (r.nofit === r.fit) txt(svg, x(r.fit) - 10, cy + 4, "same: " + r.fit.toFixed(3), { "text-anchor": "end" });
+      if (r.hi) {
+        txt(svg, x(r.nofit) - 9, cy + 4, r.nofit.toFixed(2), { "text-anchor": "end", class: "ink" });
+        txt(svg, x(r.fit) - 2, cy - 9, r.fit.toFixed(2), { "text-anchor": "end", class: "ink" });
+      }
+      const hit = el("rect", { x: 0, y: cy - rowH / 2, width: W, height: rowH, class: "hit" }, svg);
+      bindTip(hit, () => ({
+        head: r.s + " · " + (pi === 0 ? "first set" : "new set"),
+        rows: [
+          { key: "nofit", value: r.nofit.toFixed(3), label: "no fit" },
+          { key: "fit", value: r.fit.toFixed(3), label: "with fit" },
+          { value: r.w + " / " + r.l, label: "documents better / worse" },
+          { value: "p " + r.p, label: "sign test" },
+        ],
+      }));
+      const tr = document.createElement("tr");
+      for (const [c, num] of [[pi === 0 ? "First (0–19)" : "New (20–39)", 0], [r.s, 0], [r.nofit.toFixed(3), 1], [r.fit.toFixed(3), 1], [r.w + " / " + r.l, 1], [r.p, 1]]) {
+        const td = document.createElement("td"); td.textContent = c; if (num) td.className = "num"; tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    });
+    txt(svg, (m.l + W - m.r) / 2, bottom + 32, "share of codes found", { "text-anchor": "middle" });
+    y0 = bottom + 52;
+  });
+  svg.setAttribute("viewBox", "0 0 640 " + (y0 - 8));
+})();
+
+/* ---------- Chart C: tall segmented bar ---------- */
+(function () {
+  const svg = document.getElementById("chartC");
+  const parts = [
+    { name: "fit better", n: 23, cls: "seg-fit", lab: "in-label" },
+    { name: "same score", n: 15, cls: "seg-neutral", lab: "in-label-neutral" },
+    { name: "fit worse", n: 2, cls: "seg-nofit", lab: "in-label" },
+  ];
+  const total = parts.reduce((a, p) => a + p.n, 0), W = 640, gap = 2, h = 28, y = 10;
+  let x0 = 0;
+  const usable = W - gap * (parts.length - 1);
+  for (const p of parts) {
+    const w = usable * p.n / total;
+    const r = el("rect", { x: x0, y, width: w, height: h, rx: 4, class: "seg " + p.cls }, svg);
+    if (w > 28) txt(svg, x0 + 8, y + 19, String(p.n), { class: p.lab });
+    bindTip(r, () => ({ head: p.name, rows: [{ value: p.n + " of " + total, label: "documents (" + Math.round(100 * p.n / total) + "%)" }] }));
+    x0 += w + gap;
+  }
+  txt(svg, 0, 60, "40 documents: first set (11 / 9 / 0) + new set (12 / 6 / 2)");
+})();
+</script>
+</body>
+</html>
